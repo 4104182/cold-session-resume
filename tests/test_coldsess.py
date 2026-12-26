@@ -183,6 +183,12 @@ class Briefs(Base):
         self.assertIn('> "Always ask before deploying"  [not found word for word]', out)
         self.assertIn('1 quote(s)', err)
 
+    def test_windows_line_endings_do_not_switch_off_the_quote_check(self):
+        """Red = on Windows no invented quote is ever marked. Found by the first run on Windows."""
+        answer = '## Rules the human set\r\n> "Always ask before deploying"\r\n## Next step\r\nDeploy\r\nSTATUS: COMPLETE\r\n'
+        os.environ['COLDSESS_LLM_CMD'] = self.script('crlf.py', 'import sys; sys.stdin.buffer.read(); sys.stdout.buffer.write(%r)' % answer.encode())
+        self.assertIn('[not found word for word]', self.run_cli('brief', demo.SHOP)[1])
+
     def test_cut_off_empty_or_failed_answer_keeps_the_old_brief(self):
         """Red = half an answer replaces a good brief."""
         self.run_cli('brief', demo.SHOP)
@@ -258,7 +264,7 @@ class Resuming(Base):
         self.assertIn('may be out of date', seed)
         self.assertIn('charged twice', seed)
         self.assertTrue(seed.rstrip().endswith('only write the refund test'))
-        self.assertIn('claude ', out.split('start:')[1])
+        self.assertRegex(out, r'start( \(PowerShell\))?: cd .*claude ')
 
     def seeds(self):
         """Seed files written for the tea shop session."""

@@ -327,7 +327,8 @@ def ask_model(prompt):
                               stderr=subprocess.PIPE, timeout=900, cwd=str(home()))   # no project instructions there
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ColdsessError('model command failed: %s' % exc) from None
-    answer = done.stdout.decode('utf-8', 'replace').strip()
+    # Windows programs end lines with \r\n; without this the quote check would silently skip every line
+    answer = done.stdout.decode('utf-8', 'replace').replace('\r\n', '\n').strip()
     if done.returncode != 0:
         reason = done.stderr.decode('utf-8', 'replace').strip() or answer      # some tools print errors to stdout
         raise ColdsessError('model command exit %d: %s' % (done.returncode, reason[-300:]))

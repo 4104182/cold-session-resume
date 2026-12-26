@@ -99,7 +99,7 @@ Delete the cloned folder and `~/.coldsess`. Nothing else was changed.
 python3 -m unittest discover -s tests
 ```
 
-38 tests on invented sessions, no network and no model. Each one says what breaks for you if it goes red. We also broke the code on purpose in 33 places; the tests noticed all 33.
+39 tests on invented sessions, no network and no model. Each one says what breaks for you if it goes red. We also broke the code on purpose in 34 places; the tests noticed all 34.
 
 ## Contributing
 
