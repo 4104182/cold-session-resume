@@ -32,6 +32,7 @@ Rule 2 is there because it happened to us: a continued session repeated work tha
 Two safety stops:
 
 - A session that was active in the last 5 minutes is refused, because two agents on one task overwrite each other. `--force` overrides it.
+- With `--launch` the agent may first ask its own questions, for example whether to trust a folder or a hook. Answer them yourself; the tool never does.
 - `--launch` works once per session. A second start needs `--force`. The receipt is in `receipt.json`.
 
 ## Limits

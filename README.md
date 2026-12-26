@@ -87,7 +87,7 @@ Delete the cloned folder and `~/.coldsess`. Nothing else was changed.
 ## What is not verified yet
 
 - **Windows and Linux.** The tool was run by hand on macOS only. On the other two only the automatic tests run, see the Actions tab.
-- **`--launch`.** Tested with a stand-in for the agent. The printed `start:` command was not measured on many real tasks either.
+- **`--launch`.** Run once with real Codex on macOS, on the invented tea shop session: it read the brief and named the bug, the human's rule and the next step correctly. Not run with real Claude Code. Neither `--launch` nor the printed `start:` command was measured on many real tasks.
 - **Quality of briefs.** We read the result on the invented session. We have no measurement that compares work continued from a brief with work continued in the full session.
 - **Quality of search by meaning.** Checked on four invented sessions with `multilingual-e5-small`. Not measured on a large history. The Ollama example was not run.
 - **Review.** Models of four other vendors reviewed the code in two rounds. Every bug we could confirm was fixed and got a test. The fixes of the second round were not reviewed again.
