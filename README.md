@@ -62,7 +62,7 @@ Any command that reads a prompt on stdin and prints the answer will do:
 
 ```bash
 export COLDSESS_LLM_CMD="claude -p"
-export COLDSESS_LLM_CMD="codex exec --skip-git-repo-check -"
+export COLDSESS_LLM_CMD="codex exec --ephemeral --skip-git-repo-check -"
 export COLDSESS_LLM_CMD="ollama run qwen3"
 ```
 
@@ -90,7 +90,7 @@ Delete the cloned folder and `~/.coldsess`. Nothing else was changed.
 - **`--launch`.** Run once with real Codex on macOS, on the invented tea shop session: it read the brief and named the bug, the human's rule and the next step correctly. Not run with real Claude Code. Neither `--launch` nor the printed `start:` command was measured on many real tasks.
 - **Quality of briefs.** We read the result on the invented session. We have no measurement that compares work continued from a brief with work continued in the full session.
 - **Quality of search by meaning.** Checked on four invented sessions with `multilingual-e5-small`. Not measured on a large history. The Ollama example was not run.
-- **Review.** Models of four other vendors reviewed the code in two rounds. Every bug we could confirm was fixed and got a test. The fixes of the second round were not reviewed again.
+- **Review.** Models of other vendors reviewed the code in several rounds. Every bug we could confirm was fixed and got a test. OpenAI Codex looked four times and found something small each time, so more is probably left. The fixes of its last round were not reviewed again.
 - **Transcript formats.** Claude Code and Codex can change their format in any release. Formats as of December 2026.
 
 ## Tests
@@ -99,7 +99,7 @@ Delete the cloned folder and `~/.coldsess`. Nothing else was changed.
 python3 -m unittest discover -s tests
 ```
 
-39 tests on invented sessions, no network and no model. Each one says what breaks for you if it goes red. We also broke the code on purpose in 34 places; the tests noticed all 34.
+56 tests on invented sessions, no network and no model. Each one says what breaks for you if it goes red. We also broke the code on purpose in 49 places; the tests noticed all 49.
 
 ## Contributing
 

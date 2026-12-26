@@ -22,6 +22,7 @@ def claude(cwd, *turns):
     """Claude Code format. A turn is (role, text) or ('tool', file_path, output)."""
     rows = []
     for turn in turns:
+        # A tool call is two rows: the agent asks, then the result comes back under the role 'user'.
         if turn[0] == 'tool':
             rows.append({'type': 'assistant', 'cwd': cwd, 'message': {'role': 'assistant', 'content': [
                 {'type': 'thinking', 'thinking': 'PRIVATE-THOUGHT'},

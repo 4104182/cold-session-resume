@@ -297,13 +297,29 @@ class Resuming(Base):
         self.assertIn('already continued', second[2])
 
 
-    def test_launch_that_fails_at_once_can_be_repeated(self):
-        """Red = the agent was not signed in, and the tool says 'already continued' forever."""
+    def test_failed_launch_is_not_repeated_without_force(self):
+        """Red = an agent changed files, failed, and a second click makes it do the work twice."""
         with mock.patch.object(cs.shutil, 'which', return_value='/bin/agent'), \
                 mock.patch.object(cs.subprocess, 'run', return_value=mock.Mock(returncode=1)) as run:
+            self.assertIn('add --force', self.run_cli('resume', demo.CODEX, '--launch')[1])
+            self.run_cli('resume', demo.CODEX, '--launch')
+            self.assertEqual(run.call_count, 1)
+            self.run_cli('resume', demo.CODEX, '--launch', '--force')
+            self.assertEqual(run.call_count, 2)
+
+    def test_agent_that_never_started_can_be_started_again(self):
+        """Red = the program could not be started at all, and the tool says 'already continued' forever."""
+        with mock.patch.object(cs.shutil, 'which', return_value='/bin/agent'), \
+                mock.patch.object(cs.subprocess, 'run', side_effect=OSError('cannot start')) as run:
             for _ in range(2):
                 self.assertEqual(self.run_cli('resume', demo.CODEX, '--launch')[0], 1)
-        self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_count, 2)
+            run.side_effect, run.return_value = None, mock.Mock(returncode=0)
+            self.assertEqual(self.run_cli('resume', demo.CODEX, '--launch')[0], 0)
+            run.side_effect = OSError('cannot start')
+            self.run_cli('resume', demo.CODEX, '--launch', '--force')
+            # The earlier real start is still remembered after a forced start that never happened.
+            self.assertIn('already continued', self.run_cli('resume', demo.CODEX, '--launch')[2])
 
 
 class Sweeping(Base):
@@ -320,6 +336,110 @@ class Sweeping(Base):
         lines = [line for plan in plans for line in plan.splitlines() if line.startswith('would')]
         self.assertEqual((len(lines), len(set(lines))), (4, 4))
         self.assertEqual(self.run_cli('sweep', '--share', '4/3')[0], 1)
+
+    def test_keys_in_error_text_are_masked(self):
+        """Red = a failing model command prints its key, and the key stays on disk in failed.json."""
+        key = 'sk-' + 'Invented0123456789abcd'
+        noisy = self.script('noisy.py', 'import sys; sys.stdin.buffer.read(); sys.stderr.write("bad key %s " + "x" * 285); sys.exit(1)' % key)
+        os.environ['COLDSESS_LLM_CMD'] = os.environ['COLDSESS_EMBED_CMD'] = noisy
+        shown = ''.join(map(str, self.run_cli('sweep') + self.run_cli('index')))
+        notes = [p.read_text(encoding='utf-8') for p in cs.home().rglob('failed.json')]
+        self.assertTrue(notes)
+        for text in notes + [shown]:
+            self.assertIn('exit 1', text)
+            self.assertNotIn(key[-12:], text)
+
+    def test_empty_session_in_an_unwritable_folder_does_not_stop_the_others(self):
+        """Red = one empty chat whose note cannot be saved ends the sweep early."""
+        real = cs.write_atomic
+
+        def write(path, text):
+            if path.name == 'failed.json':
+                raise PermissionError('no access')
+            return real(path, text)
+        self.paths[demo.SHOP].write_text('{}\n')
+        os.utime(self.paths[demo.SHOP], (1, 1))
+        with mock.patch.object(cs, 'write_atomic', write):
+            _, out, err = self.run_cli('sweep')
+        self.assertIn('3 done, 0 failed', out)
+        self.assertIn('will be tried again', err)
+
+    def test_garbage_in_any_field_never_stops_reading(self):
+        """Red = one record of an unknown shape ends `list`, `sweep` or `index` for every session."""
+        def places(node):
+            for key in list(node.keys() if isinstance(node, dict) else range(len(node))):
+                yield node, key
+                if isinstance(node[key], (dict, list)):
+                    yield from places(node[key])
+        path = self.tmp / 'garbage.jsonl'
+        usage = {'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {'last_token_usage': {'input_tokens': 5}}}}
+        for source in (demo.SHOP, demo.CODEX):
+            rows = [json.loads(line) for line in self.paths[source].read_text(encoding='utf-8').splitlines()][:6] + [usage]
+            for node, key in [place for row in rows for place in places(row)]:
+                good = node[key]
+                for junk in (None, 1, 1.5, True, 'x', [], [1], {}, {'a': 1}):
+                    node[key] = junk
+                    path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8')
+                    data = cs.read(path)
+                    cs.to_markdown(data['turns'])
+                    self.assertIsInstance(data['cwd'], str)
+                    self.assertIsInstance(data['context'], int)
+                node[key] = good
+
+    def test_damaged_file_is_not_called_empty(self):
+        """Red = a transcript cut to half a line is written off as empty, and the sweep reports 0 failed."""
+        self.paths[demo.SHOP].write_text('{')
+        os.utime(self.paths[demo.SHOP], (1, 1))
+        self.assertIn('3 done, 1 failed', self.run_cli('sweep')[1])
+
+    def test_failed_start_keeps_the_receipt_of_a_parallel_start(self):
+        """Red = our start failed while another one worked, and we erase the trace of the other one."""
+        def other_start_wins(*_, **__):
+            (cs.folder_of(demo.CODEX) / 'receipt.json').write_text('{"at": "other"}')
+            raise OSError('cannot start')
+        with mock.patch.object(cs.shutil, 'which', return_value='/bin/agent'), \
+                mock.patch.object(cs.subprocess, 'run', side_effect=other_start_wins):
+            self.run_cli('resume', demo.CODEX, '--launch')
+            self.assertIn('already continued', self.run_cli('resume', demo.CODEX, '--launch')[2])
+
+    def test_unreadable_transcript_is_reported(self):
+        """Red = a chat is missing from the index or the list, and nothing says so."""
+        real_read, real_stat, shop = cs.read, Path.stat, self.paths[demo.SHOP]
+
+        def read(path):
+            if path == shop:
+                raise PermissionError('no access')
+            return real_read(path)
+
+        def stat(path, **kw):
+            if path == shop:
+                raise PermissionError('no access')
+            return real_stat(path, **kw)
+        with mock.patch.object(cs, 'read', read):
+            code, _, err = self.run_cli('index')
+            listed = self.run_cli('list')
+        self.assertEqual(code, 1)
+        self.assertEqual(listed[0], 0)
+        self.assertIn(cs.code_of(demo.GARDEN), listed[1])
+        self.assertIn('no access', listed[2])
+        self.assertIn('1 session(s) could not be read', err)
+        self.assertEqual(self.run_cli('index')[0], 0)
+        with mock.patch.object(Path, 'stat', stat):
+            code, out, err = self.run_cli('list')
+        self.assertEqual(code, 0)
+        self.assertIn(cs.code_of(demo.GARDEN), out)
+        self.assertIn('no access', err)
+
+    def test_unreadable_failure_note_does_not_stop_the_others(self):
+        """Red = one failed.json that cannot be read blocks the whole sweep."""
+        note, real = cs.folder_of(demo.SHOP) / 'failed.json', cs.load_json
+
+        def load(path):
+            if path == note:
+                raise PermissionError('no access')
+            return real(path)
+        with mock.patch.object(cs, 'load_json', load):
+            self.assertIn('3 done, 1 failed', self.run_cli('sweep')[1])
 
     def test_unwritable_session_does_not_stop_the_others(self):
         """Red = one folder with wrong permissions blocks the whole sweep."""
@@ -361,7 +481,8 @@ class Searching(Base):
     def test_bad_embedding_answers_are_errors(self):
         """Red = broken vectors give confident nonsense."""
         for body in ('print("[]")', 'print("no json")', 'import sys; sys.exit(4)',
-                     'import json,sys; print(json.dumps([[0,0]]*len(json.load(sys.stdin)["texts"])))'):
+                     'import json,sys; print(json.dumps([[0,0]]*len(json.load(sys.stdin)["texts"])))',
+                     'import json,sys; print(json.dumps([[10**400]]*len(json.load(sys.stdin)["texts"])))'):
             os.environ['COLDSESS_EMBED_CMD'] = self.script('embed.py', body)
             self.assertEqual(self.run_cli('index')[0], 1, body)
 

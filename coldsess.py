@@ -37,6 +37,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 DONE_LINE = 'STATUS: COMPLETE'      # a model answer without this last line was cut off and is rejected
@@ -135,7 +136,10 @@ def sessions():
                 continue
             try:
                 st = path.stat()
-            except OSError:                                                   # vanished while we were listing
+            except FileNotFoundError:                                         # vanished while we were listing
+                continue
+            except OSError as exc:
+                print('skip %s: %s' % (path, exc), file=sys.stderr)
                 continue
             sid = session_id(path)
             if sid not in best or st.st_size > best[sid]['size']:
@@ -204,30 +208,34 @@ def read(path):
                 continue
             kind, role, content = row.get('type'), '', None
             payload = row.get('payload')
-            if isinstance(payload, dict):                                    # Codex
-                if kind == 'session_meta':
-                    cwd = payload.get('cwd') or cwd
-                elif payload.get('type') == 'message' and payload.get('role') in ('user', 'assistant'):
-                    role, content = payload['role'], payload.get('content')
-                elif payload.get('type') == 'token_count':
-                    usage = (payload.get('info') or {}).get('last_token_usage') or {}
-                    context = usage.get('input_tokens') or context
-            elif kind in ('user', 'assistant') and isinstance(row.get('message'), dict):   # Claude Code
-                if row.get('isMeta') or row.get('isSidechain'):
-                    continue
-                cwd = cwd or row.get('cwd') or ''    # the first one: later records follow every `cd`
-                message = row['message']
-                role, content = kind, message.get('content')
-                if row.get('isCompactSummary'):
-                    role = 'summary'
-                usage = message.get('usage') or {}
-                context = sum(usage.get(k) or 0 for k in (
-                    'input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')) or context
-                for block in content if isinstance(content, list) else []:
-                    args = block.get('input') if isinstance(block, dict) and block.get('type') == 'tool_use' else None
-                    if isinstance(args, dict) and isinstance(args.get('file_path'), str):
-                        files.pop(args['file_path'], None)                   # re-insert: last touched goes last
-                        files[args['file_path']] = True
+            try:
+                if isinstance(payload, dict):                                    # Codex
+                    if kind == 'session_meta':
+                        cwd = payload.get('cwd') or cwd
+                    elif payload.get('type') == 'message' and payload.get('role') in ('user', 'assistant'):
+                        role, content = payload['role'], payload.get('content')
+                    elif payload.get('type') == 'token_count':
+                        usage = (payload.get('info') or {}).get('last_token_usage') or {}
+                        context = usage.get('input_tokens') or context
+                elif kind in ('user', 'assistant') and isinstance(row.get('message'), dict):   # Claude Code
+                    if row.get('isMeta') or row.get('isSidechain'):
+                        continue
+                    cwd = cwd or row.get('cwd') or ''    # the first one: later records follow every `cd`
+                    message = row['message']
+                    role, content = kind, message.get('content')
+                    if row.get('isCompactSummary'):
+                        role = 'summary'
+                    usage = message.get('usage') or {}
+                    context = sum(usage.get(k) or 0 for k in (
+                        'input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')) or context
+                    for block in content if isinstance(content, list) else []:
+                        args = block.get('input') if isinstance(block, dict) and block.get('type') == 'tool_use' else None
+                        if isinstance(args, dict) and isinstance(args.get('file_path'), str):
+                            files.pop(args['file_path'], None)                   # re-insert: last touched goes last
+                            files[args['file_path']] = True
+            except (AttributeError, TypeError):      # a record of an unknown shape: count it and go on
+                bad += 1
+                continue
             if not role:
                 continue
             kept = _blocks(content)
@@ -239,6 +247,7 @@ def read(path):
                 turns.append(turn)
     if turns and turns[0][1].startswith((BRIEF_PROMPT[:60], 'Below is part ')):
         turns = []                                   # one of our own model calls, not a conversation
+    cwd, context = cwd if isinstance(cwd, str) else '', context if isinstance(context, int) else 0
     return {'turns': turns, 'cwd': redact(cwd), 'files': [redact(f) for f in files], 'context': context, 'bad_lines': bad}
 
 
@@ -331,7 +340,7 @@ def ask_model(prompt):
     answer = done.stdout.decode('utf-8', 'replace').replace('\r\n', '\n').strip()
     if done.returncode != 0:
         reason = done.stderr.decode('utf-8', 'replace').strip() or answer      # some tools print errors to stdout
-        raise ColdsessError('model command exit %d: %s' % (done.returncode, reason[-300:]))
+        raise ColdsessError('model command exit %d: %s' % (done.returncode, redact(reason)[-300:]))   # mask first: a cut key has no known start
     if not answer.endswith(DONE_LINE):
         raise ColdsessError('model answer has no final "%s" line, it was probably cut off' % DONE_LINE)
     body = answer[:-len(DONE_LINE)].strip()
@@ -412,7 +421,10 @@ def make_brief(sess, use_model=True, force=False):
             return folder, brief_path.read_text(encoding='utf-8'), 'reused'
         data = read(sess['path'])
         if not data['turns']:
-            raise EmptySession('no conversation text in %s' % sess['path'])
+            why = 'no conversation text in %s' % sess['path']
+            if data['bad_lines']:                   # damaged is not the same as empty: say so, and try again later
+                raise ColdsessError('%s, %d unreadable line(s)' % (why, data['bad_lines']))
+            raise EmptySession(why)
         clean, bad_quotes = to_markdown(data['turns']), 0
         write_atomic(folder / 'clean.md', clean)
         if wants_model:
@@ -487,17 +499,30 @@ def resume(sess, agent='', task='', launch=False, force=False, use_model=True):
         exe = shutil.which(agent)
         if not exe:
             raise ColdsessError('%s is not installed or not in PATH' % agent)
-        write_atomic(receipt, json.dumps({'at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'agent': agent, 'cwd': cwd}))
-    started = time.monotonic()
+        earlier = receipt.read_text(encoding='utf-8') if receipt.is_file() else ''
+        mine = json.dumps({'at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'agent': agent, 'cwd': cwd, 'id': uuid.uuid4().hex})
+        write_atomic(receipt, mine)
     try:
         status = subprocess.run([exe, prompt], cwd=cwd).returncode
     except OSError:
-        receipt.unlink()                            # it never started, so a second try is safe
+        with lock('launch-' + sess['sid']):         # this start never happened: take back our receipt, never another one
+            if receipt.is_file() and receipt.read_text(encoding='utf-8') == mine:
+                if earlier:
+                    write_atomic(receipt, earlier)
+                else:
+                    receipt.unlink()
         raise
-    if status != 0 and time.monotonic() - started < 10:
-        receipt.unlink()                            # failed at once (not signed in, bad option): allow another try
-        print('note:  %s stopped at once with code %d, you can run this again' % (agent, status))
+    if status != 0:                                 # it may have changed files before it failed: the person decides
+        print('note:  %s ended with code %d. Check what it changed; to start it again add --force' % (agent, status))
     return status
+
+
+def remember_failure(path, mtime, tries, why):
+    """Count failed tries. A folder we cannot write to is reported and must not stop the other sessions."""
+    try:
+        write_atomic(path, json.dumps({'mtime': mtime, 'tries': tries, 'why': why}))
+    except OSError as exc:
+        print('note:  cannot save %s, this session will be tried again: %s' % (path, exc), file=sys.stderr)
 
 
 def sweep(hours=24.0, limit=10, share='1/1', use_model=True, dry_run=False):
@@ -517,7 +542,12 @@ def sweep(hours=24.0, limit=10, share='1/1', use_model=True, dry_run=False):
         brief_path, failure = folder / 'brief.md', folder / 'failed.json'
         if brief_path.is_file() and brief_path.stat().st_mtime >= sess['mtime']:
             continue
-        old = load_json(failure)
+        try:
+            old = load_json(failure)
+        except OSError as exc:                      # an unreadable note must not stop the other sessions
+            print('failed %s: %s' % (code, exc))
+            failed += 1
+            continue
         tries = old.get('tries', 0) if old.get('mtime') == sess['mtime'] else 0
         if tries >= 3:                              # one broken session must not eat every run
             continue
@@ -532,10 +562,9 @@ def sweep(hours=24.0, limit=10, share='1/1', use_model=True, dry_run=False):
             print('ok     %s' % code)
             done += 1
         except EmptySession as exc:                 # not an error, and never worth a second look
-            write_atomic(failure, json.dumps({'mtime': sess['mtime'], 'tries': 3, 'why': str(exc)}))
+            remember_failure(failure, sess['mtime'], 3, str(exc))
         except (ColdsessError, OSError) as exc:
-            with contextlib.suppress(OSError):       # an unwritable folder must not stop the other sessions
-                write_atomic(failure, json.dumps({'mtime': sess['mtime'], 'tries': tries + 1, 'why': str(exc)[:300]}))
+            remember_failure(failure, sess['mtime'], tries + 1, str(exc)[:300])
             print('failed %s (try %d of 3): %s' % (code, tries + 1, exc))
             failed += 1
     print('sweep: %d %s, %d failed' % (done, 'planned' if dry_run else 'done', failed))
@@ -575,9 +604,9 @@ def embed(texts, kind):
         done = subprocess.run(_command('COLDSESS_EMBED_CMD'), input=request, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=1800)
         if done.returncode != 0:
-            raise ColdsessError('embedding command exit %d: %s' % (done.returncode, done.stderr.decode('utf-8', 'replace')[-300:]))
+            raise ColdsessError('embedding command exit %d: %s' % (done.returncode, redact(done.stderr.decode('utf-8', 'replace'))[-300:]))
         rows = [[float(x) for x in row] for row in json.loads(done.stdout.decode('utf-8'))]
-    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:   # Overflow: a number like 10**400
         raise ColdsessError('embedding command failed: %s' % exc) from None
     if len(rows) != len(texts) or len({len(r) for r in rows}) != 1 or not rows[0]:
         raise ColdsessError('embedding command returned %d vectors for %d texts, or uneven lengths' % (len(rows), len(texts)))
@@ -607,7 +636,7 @@ def index():
         con = connect()
         try:
             known = {sid: (m, s) for sid, m, s in con.execute('SELECT sid, mtime, size FROM sess')}
-            changed = 0
+            changed = skipped = 0
             for sess in sessions():
                 sid = sess['sid']
                 if known.get(sid) == (sess['mtime'], sess['size']):
@@ -616,6 +645,7 @@ def index():
                     data = read(sess['path'])
                 except OSError as exc:
                     print('skip %s: %s' % (sess['path'], exc), file=sys.stderr)
+                    skipped += 1
                     continue
                 with con:                                    # one session = one transaction
                     drop(con, sid)
@@ -636,7 +666,9 @@ def index():
         finally:
             con.close()
     print('index: %d sessions, %d new or changed, %s' % (total, changed, vectors))
-    return 0
+    if skipped:                                              # the rest is saved, but the caller must know
+        print('index: %d session(s) could not be read, fix access and run it again' % skipped, file=sys.stderr)
+    return 1 if skipped else 0
 
 
 def _index_vectors(con):
@@ -788,7 +820,11 @@ def show_list(limit):
     """Table for choosing a session. `context` is what the last request sent to the model, in tokens."""
     print('code   quiet  size KB  context  brief  first request')
     for sess in sessions()[:limit]:
-        data = read(sess['path'])
+        try:
+            data = read(sess['path'])
+        except OSError as exc:                      # one closed file must not hide the rest of the table
+            print('skip %s: %s' % (sess['path'], exc), file=sys.stderr)
+            continue
         title = next((t for r, t in data['turns'] if r == 'human'), '(no human message)').split('\n')[0][:60]
         path = folder_of(sess['sid']) / 'brief.md'
         state = 'no' if not path.is_file() else 'old' if path.stat().st_mtime < sess['mtime'] else 'yes'
@@ -803,6 +839,7 @@ def parser():
     sub = top.add_subparsers(dest='cmd')
     p = sub.add_parser('list', help='sessions on this machine')
     p.add_argument('-n', type=int, default=20)
+    # These five all take one session as their first argument, so they are built in one loop.
     for name, text in (('clean', 'conversation without tool logs'), ('brief', 'one-page brief'),
                        ('resume', 'continue in a new session'), ('related', 'sessions about the same files'),
                        ('forget', 'delete what this tool stored')):

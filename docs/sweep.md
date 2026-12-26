@@ -16,7 +16,7 @@ sweep: 3 done, 0 failed
 One run takes up to 10 sessions that were silent for 24 hours, newest first. Change it with `--hours` and `--limit`. `--dry-run` shows the plan and calls no model. Run it from cron or Task Scheduler once a day:
 
 ```
-30 6 * * * COLDSESS_LLM_CMD="codex exec --skip-git-repo-check -" /usr/bin/python3 $HOME/cold-session-resume/coldsess.py sweep
+30 6 * * * COLDSESS_LLM_CMD="codex exec --ephemeral --skip-git-repo-check -" /usr/bin/python3 $HOME/cold-session-resume/coldsess.py sweep
 ```
 
 ## Several machines, no coordination

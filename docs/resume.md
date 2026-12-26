@@ -39,7 +39,7 @@ Two safety stops:
 
 - The agent has to be allowed to read `~/.coldsess`. It may ask you once.
 - The new session knows only what the page says. That is the point, and also the risk: read the page before a delicate task.
-- If the agent fails within 10 seconds, the receipt is removed and you can try again. After a later failure use `--force`.
+- If the agent fails, the receipt stays: it may have changed files before it stopped. Check them, then start it again with `--force`.
 - On Windows the printed command is for PowerShell. It does not work in the old `cmd.exe`; use `--launch` there.
 
 **Undo.** Close the new session. The old one is untouched, and `claude --resume <id>` still opens it as long as its transcript exists.

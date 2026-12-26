@@ -3,7 +3,7 @@
 **The pain.** Most of a long transcript is tool output. The few sentences that matter (what we wanted, what we decided and why, where we stopped) are buried in it.
 
 ```bash
-export COLDSESS_LLM_CMD="codex exec --skip-git-repo-check -"
+export COLDSESS_LLM_CMD="codex exec --ephemeral --skip-git-repo-check -"
 python3 coldsess.py brief 95076
 ```
 
