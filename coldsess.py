@@ -328,7 +328,9 @@ def folder_of(sid):
     """Folder with clean.md, brief.md, seeds and receipt.json of one session.
     Ids with unusual characters get a hash, otherwise a+b and a=b would share one folder."""
     safe = re.sub(r'[^\w.-]', '_', sid)
-    return home() / 'sessions' / (safe if safe == sid else '%s-%s' % (safe, hashlib.sha256(sid.encode()).hexdigest()[:12]))
+    if safe == sid and sid not in ('', '.', '..'):
+        return home() / 'sessions' / safe
+    return home() / 'sessions' / ('%s-%s' % (safe, hashlib.sha256(sid.encode()).hexdigest()[:12]))
 
 
 def fingerprint(path):
