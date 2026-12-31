@@ -186,6 +186,15 @@ class Finding(Base):
         self.assertFalse(cs.folder_of('a+b').exists())
         self.assertTrue(cs.folder_of('a=b').exists())
 
+    def test_dot_and_empty_session_ids_stay_inside_sessions_folder(self):
+        """Red = a session named '..jsonl' or '...jsonl' lets `forget` delete sessions/ or COLDSESS_HOME."""
+        sessions_dir = (cs.home() / 'sessions').resolve()
+        for sid in ('', '.', '..'):
+            folder = cs.folder_of(sid)
+            self.assertEqual(folder.resolve().parent, sessions_dir)
+            self.assertNotEqual(folder.resolve(), cs.home().resolve())
+            self.assertNotEqual(folder.resolve(), sessions_dir)
+
     def test_the_largest_of_synced_copies_wins(self):
         """Red = a stale copy from another machine hides the end of the session."""
         copy = self.tmp / 'demo' / 'other' / self.paths[demo.SHOP].name
