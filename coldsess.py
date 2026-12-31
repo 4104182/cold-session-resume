@@ -995,8 +995,7 @@ def main(argv=None):
         elif args.cmd == 'related':
             rows = related(resolve(args.session)['sid'])
             for sid, names, title in rows:
-                print('%s  %s\n    same files: %s' % (code_of(sid), title[:60], ', '.join(names[:6]))
-                      if False else '%s  %s\n    same files: %s' % (code_of(sid), title[:60], ', '.join(names[:6])))
+                print('%s  %s\n    same files: %s' % (code_of(sid), title[:60], ', '.join(names[:6])))
             if not rows:
                 print('no session shares a rare file with this one')
         elif args.cmd == 'forget':
