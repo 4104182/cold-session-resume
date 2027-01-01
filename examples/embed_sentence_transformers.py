@@ -23,4 +23,4 @@ prefix = request['kind'] + ': ' if 'e5' in name.lower() else ''
 with contextlib.redirect_stdout(sys.stderr):          # libraries print progress; stdout must stay pure JSON
     model = SentenceTransformer(name)
     vectors = model.encode([prefix + t for t in request['texts']], normalize_embeddings=True)
-print(json.dumps([[round(float(x), 6) for x in v] for v in vectors]))
+print(json.dumps([[round(float(x), 6) for x in v] for v in vectors], allow_nan=False))

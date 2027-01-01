@@ -476,7 +476,7 @@ def make_brief(sess, use_model=True, force=False):
         brief = head + '\n' + body + '\n'
         write_atomic(brief_path, brief)
         write_atomic(folder / 'meta.json', json.dumps(
-            {'sha256': before, 'by': 'model' if wants_model else 'plain', 'cwd': data['cwd'], 'sid': sid}))
+            {'sha256': before, 'by': 'model' if wants_model else 'plain', 'cwd': data['cwd'], 'sid': sid}, allow_nan=False))
         return folder, brief, ('%d quote(s) not found word for word' % bad_quotes) if bad_quotes else 'new'
 
 
@@ -534,7 +534,7 @@ def resume(sess, agent='', task='', launch=False, force=False, use_model=True):
         if not exe:
             raise ColdsessError('%s is not installed or not in PATH' % agent)
         earlier = receipt.read_text(encoding='utf-8') if receipt.is_file() else ''
-        mine = json.dumps({'at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'agent': agent, 'cwd': cwd, 'id': uuid.uuid4().hex})
+        mine = json.dumps({'at': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'agent': agent, 'cwd': cwd, 'id': uuid.uuid4().hex}, allow_nan=False)
         write_atomic(receipt, mine)
     try:
         status = subprocess.run([exe, prompt], cwd=cwd, timeout=86400).returncode
@@ -554,7 +554,7 @@ def resume(sess, agent='', task='', launch=False, force=False, use_model=True):
 def remember_failure(path, mtime, tries, why):
     """Count failed tries. A folder we cannot write to is reported and must not stop the other sessions."""
     try:
-        write_atomic(path, json.dumps({'mtime': mtime, 'tries': tries, 'why': why}))
+        write_atomic(path, json.dumps({'mtime': mtime, 'tries': tries, 'why': why}, allow_nan=False))
     except OSError as exc:
         print('note:  cannot save %s, this session will be tried again: %s' % (path, exc), file=sys.stderr)
 
@@ -637,7 +637,7 @@ def drop(con, sid):
 
 def embed(texts, kind):
     """Vectors of length 1 from the configured command. `kind` is 'passage' or 'query': some models need to know."""
-    request = json.dumps({'kind': kind, 'texts': texts}).encode('utf-8')
+    request = json.dumps({'kind': kind, 'texts': texts}, allow_nan=False).encode('utf-8')
     try:
         done = subprocess.run(_command('COLDSESS_EMBED_CMD'), input=request, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, timeout=1800)
