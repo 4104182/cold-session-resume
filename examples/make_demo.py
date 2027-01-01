@@ -85,7 +85,7 @@ def build(folder):
     for name, (days, rows) in data.items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text('\n'.join(json.dumps(r, ensure_ascii=False) for r in rows) + '\n', encoding='utf-8')
+        path.write_text('\n'.join(json.dumps(r, ensure_ascii=False, allow_nan=False) for r in rows) + '\n', encoding='utf-8')
         when = time.time() - days * 86400
         os.utime(path, (when, when))
         out[path.stem[-36:]] = path
