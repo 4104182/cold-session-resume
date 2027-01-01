@@ -198,7 +198,7 @@ def _codex_patch_paths(payload):
         if not isinstance(arguments, str):
             return []
         try:
-            arguments = json.loads(arguments)
+            arguments = json.loads(arguments, parse_constant=_reject_json_constant)
         except ValueError:
             return []
         patch = arguments.get('patch') if isinstance(arguments, dict) else None
@@ -224,7 +224,7 @@ def read(path):
             if not line.strip():
                 continue
             try:
-                row = json.loads(line)
+                row = json.loads(line, parse_constant=_reject_json_constant)
             except ValueError:                       # a crash can leave half a line at the end
                 bad += 1
                 continue
@@ -296,10 +296,14 @@ def write_atomic(path, text):
     os.replace(tmp, path)
 
 
+def _reject_json_constant(value):
+    raise ValueError('non-finite JSON constant: %s' % value)
+
+
 def load_json(path):
     """A small JSON object from disk, or {} when it is missing or damaged."""
     try:
-        value = json.loads(path.read_text(encoding='utf-8'))
+        value = json.loads(path.read_text(encoding='utf-8'), parse_constant=_reject_json_constant)
     except (FileNotFoundError, ValueError):          # no permission is a real error: do not hide it and pay again
         return {}
     return value if isinstance(value, dict) else {}
@@ -639,7 +643,7 @@ def embed(texts, kind):
                               stderr=subprocess.PIPE, timeout=1800)
         if done.returncode != 0:
             raise ColdsessError('embedding command exit %d: %s' % (done.returncode, redact(done.stderr.decode('utf-8', 'replace'))[-300:]))
-        rows = [[float(x) for x in row] for row in json.loads(done.stdout.decode('utf-8'))]
+        rows = [[float(x) for x in row] for row in json.loads(done.stdout.decode('utf-8'), parse_constant=_reject_json_constant)]
     except (OSError, ValueError, TypeError, OverflowError, subprocess.TimeoutExpired) as exc:   # Overflow: a number like 10**400
         raise ColdsessError('embedding command failed: %s' % exc) from None
     if len(rows) != len(texts) or len({len(r) for r in rows}) != 1 or not rows[0]:
