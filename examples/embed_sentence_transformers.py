@@ -13,8 +13,12 @@ import sys
 
 from sentence_transformers import SentenceTransformer
 
+def _reject_json_constant(value):
+    raise ValueError('Non-finite JSON constant not allowed: %s' % value)
+
+
 name = sys.argv[1] if len(sys.argv) > 1 else 'intfloat/multilingual-e5-small'
-request = json.loads(sys.stdin.buffer.read().decode('utf-8'))
+request = json.loads(sys.stdin.buffer.read().decode('utf-8'), parse_constant=_reject_json_constant)
 prefix = request['kind'] + ': ' if 'e5' in name.lower() else ''
 with contextlib.redirect_stdout(sys.stderr):          # libraries print progress; stdout must stay pure JSON
     model = SentenceTransformer(name)
